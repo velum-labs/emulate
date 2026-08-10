@@ -1,5 +1,6 @@
 import type { Context, Next } from "../http.js";
-import { jwtVerify, importPKCS8 } from "jose";
+import { createPublicKey } from "node:crypto";
+import { jwtVerify, importSPKI } from "jose";
 import { debug } from "../debug.js";
 
 export interface AuthUser {
@@ -82,7 +83,10 @@ export function authMiddleware(tokens: TokenMap, appKeyResolver?: AppKeyResolver
           if (typeof appId === "number" && !isNaN(appId)) {
             const appInfo = appKeyResolver(appId);
             if (appInfo) {
-              const key = await importPKCS8(appInfo.privateKey, "RS256");
+              const publicKey = createPublicKey(appInfo.privateKey)
+                .export({ type: "spki", format: "pem" })
+                .toString();
+              const key = await importSPKI(publicKey, "RS256");
               await jwtVerify(token, key, { algorithms: ["RS256"] });
               c.set("authApp", {
                 appId,
