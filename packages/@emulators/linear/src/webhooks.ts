@@ -3,73 +3,23 @@ import type { Store } from "@emulators/core";
 import { getLinearStore } from "./store.js";
 import { linearId } from "./ids.js";
 import type { LinearUser } from "./entities.js";
+import type {
+  AgentSessionEventWebhookPayload,
+  AppUserNotificationWebhookPayloadWithNotification,
+  AppUserTeamAccessChangedWebhookPayload,
+  OAuthAppWebhookPayload,
+} from "@linear/sdk/webhooks";
 
-export interface LinearAgentSessionWebhookPayload {
-  id: string;
-  appUserId: string;
-  organizationId: string;
-  issueId: string | null;
-  commentId: string | null;
-  creatorId: string | null;
-  creator: LinearUserWebhookPayload | null;
-  status: string;
-  archivedAt: string | null;
-  sourceCommentId: string | null;
-  sourceMetadata: Record<string, unknown> | null;
-  startedAt: string | null;
-  endedAt: string | null;
-  summary: string | null;
-  type: string;
-  createdAt: string;
-  updatedAt: string;
-  url: string | null;
-  issue: LinearIssueWebhookPayload | null;
-  comment: LinearCommentWebhookPayload | null;
-}
-
-export interface LinearAgentActivityWebhookPayload {
-  id: string;
-  agentSessionId: string;
-  content: Record<string, unknown>;
-  signal: string | null;
-  signalMetadata: Record<string, unknown> | null;
-  createdAt: string;
-  updatedAt: string;
-  archivedAt: string | null;
-  sourceCommentId: string | null;
-  userId: string;
-  user: LinearUserWebhookPayload;
-}
-
-export interface LinearUserWebhookPayload {
-  id: string;
-  url: string;
-  avatarUrl: string | null;
-  email: string;
-  name: string;
-}
-
-export interface LinearCommentWebhookPayload {
-  id: string;
-  body: string;
-  documentContentId: string | null;
-  initiativeId: string | null;
-  initiativeUpdateId: string | null;
-  issueId: string | null;
-  projectId: string | null;
-  projectUpdateId: string | null;
-  userId: string | null;
-}
-
-export interface LinearIssueWebhookPayload {
-  id: string;
-  identifier: string;
-  title: string;
-  description: string | null;
-  url: string;
-  teamId: string;
-  team: { id: string; key: string; name: string };
-}
+export type LinearAgentSessionWebhookPayload =
+  AgentSessionEventWebhookPayload["agentSession"];
+export type LinearAgentActivityWebhookPayload =
+  NonNullable<AgentSessionEventWebhookPayload["agentActivity"]>;
+export type LinearUserWebhookPayload =
+  NonNullable<LinearAgentSessionWebhookPayload["creator"]>;
+export type LinearCommentWebhookPayload =
+  NonNullable<LinearAgentSessionWebhookPayload["comment"]>;
+export type LinearIssueWebhookPayload =
+  NonNullable<LinearAgentSessionWebhookPayload["issue"]>;
 
 export interface LinearWebhookEvent {
   type: string;
@@ -82,11 +32,23 @@ export interface LinearWebhookEvent {
   /** AgentSessionEvent fields (production Linear shape). */
   agentSession?: LinearAgentSessionWebhookPayload;
   agentActivity?: LinearAgentActivityWebhookPayload;
-  appUserId?: string | null;
-  oauthClientId?: string | null;
-  promptContext?: string | null;
-  guidance?: unknown[] | null;
-  previousComments?: LinearCommentWebhookPayload[] | null;
+  appUserId?:
+    | AgentSessionEventWebhookPayload["appUserId"]
+    | AppUserTeamAccessChangedWebhookPayload["appUserId"]
+    | AppUserNotificationWebhookPayloadWithNotification["appUserId"]
+    | null;
+  oauthClientId?:
+    | AgentSessionEventWebhookPayload["oauthClientId"]
+    | OAuthAppWebhookPayload["oauthClientId"]
+    | null;
+  promptContext?: AgentSessionEventWebhookPayload["promptContext"];
+  guidance?: AgentSessionEventWebhookPayload["guidance"];
+  previousComments?: AgentSessionEventWebhookPayload["previousComments"];
+  /** OAuthApp, PermissionChange, and AppUserNotification fields. */
+  canAccessAllPublicTeams?: AppUserTeamAccessChangedWebhookPayload["canAccessAllPublicTeams"];
+  addedTeamIds?: AppUserTeamAccessChangedWebhookPayload["addedTeamIds"];
+  removedTeamIds?: AppUserTeamAccessChangedWebhookPayload["removedTeamIds"];
+  notification?: AppUserNotificationWebhookPayloadWithNotification["notification"];
 }
 
 export async function dispatchLinearWebhook(store: Store, event: LinearWebhookEvent): Promise<void> {
@@ -103,8 +65,7 @@ export async function dispatchLinearWebhook(store: Store, event: LinearWebhookEv
   });
 
   for (const webhook of webhooks) {
-    const isAgentSessionEvent = event.type === "AgentSessionEvent";
-    const payload = isAgentSessionEvent
+    const payload = event.type === "AgentSessionEvent"
       ? {
           action: event.action,
           type: event.type,
@@ -113,14 +74,50 @@ export async function dispatchLinearWebhook(store: Store, event: LinearWebhookEv
           appUserId: event.appUserId ?? null,
           oauthClientId: event.oauthClientId ?? null,
           organizationId: organization?.linear_id ?? null,
-          ...(event.promptContext != null ? { promptContext: event.promptContext } : {}),
+          ...(event.promptContext !== undefined ? { promptContext: event.promptContext } : {}),
           guidance: event.guidance ?? [],
           ...(event.previousComments != null ? { previousComments: event.previousComments } : {}),
           createdAt: new Date().toISOString(),
           webhookTimestamp: Date.now(),
           webhookId: webhook.linear_id,
         }
-      : {
+      : event.type === "OAuthApp"
+        ? {
+            action: event.action,
+            type: event.type,
+            oauthClientId: event.oauthClientId ?? null,
+            createdAt: new Date().toISOString(),
+            organizationId: organization?.linear_id ?? null,
+            webhookTimestamp: Date.now(),
+            webhookId: webhook.linear_id,
+          }
+        : event.type === "PermissionChange"
+          ? {
+              action: event.action,
+              type: event.type,
+              appUserId: event.appUserId ?? null,
+              oauthClientId: event.oauthClientId ?? null,
+              canAccessAllPublicTeams: event.canAccessAllPublicTeams ?? false,
+              addedTeamIds: event.addedTeamIds ?? [],
+              removedTeamIds: event.removedTeamIds ?? [],
+              createdAt: new Date().toISOString(),
+              organizationId: organization?.linear_id ?? null,
+              webhookTimestamp: Date.now(),
+              webhookId: webhook.linear_id,
+            }
+          : event.type === "AppUserNotification"
+            ? {
+                action: event.action,
+                type: event.type,
+                appUserId: event.appUserId ?? null,
+                oauthClientId: event.oauthClientId ?? null,
+                notification: event.notification ?? {},
+                createdAt: new Date().toISOString(),
+                organizationId: organization?.linear_id ?? null,
+                webhookTimestamp: Date.now(),
+                webhookId: webhook.linear_id,
+              }
+            : {
           action: event.action,
           type: event.type,
           actor: event.actor
@@ -138,7 +135,7 @@ export async function dispatchLinearWebhook(store: Store, event: LinearWebhookEv
           webhookTimestamp: Date.now(),
           webhookId: webhook.linear_id,
           ...(event.updatedFrom ? { updatedFrom: event.updatedFrom } : {}),
-        };
+              };
     const body = JSON.stringify(payload);
     const headers: Record<string, string> = {
       "Accept-Charset": "utf-8",

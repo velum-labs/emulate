@@ -499,6 +499,7 @@ describe("Linear emulator", () => {
       "guidance",
       "oauthClientId",
       "organizationId",
+      "promptContext",
       "type",
       "webhookId",
       "webhookTimestamp",
@@ -522,7 +523,7 @@ describe("Linear emulator", () => {
       id: expect.any(String),
       email: "admin@linear.local",
     });
-    expect(promptedEvent!.body).not.toHaveProperty("promptContext");
+    expect(promptedEvent!.body.promptContext).toBeNull();
     expect(promptedEvent!.body).not.toHaveProperty("previousComments");
 
     const deliveredPrompt = await gql(
