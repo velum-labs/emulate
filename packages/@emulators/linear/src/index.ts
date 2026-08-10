@@ -9,6 +9,7 @@ import { inspectorRoutes } from "./routes/inspector.js";
 
 export { getLinearStore, type LinearStore } from "./store.js";
 export * from "./entities.js";
+export * from "./webhooks.js";
 
 export interface LinearSeedConfig {
   port?: number;

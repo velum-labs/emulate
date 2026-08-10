@@ -1238,9 +1238,22 @@ function createRoot(context: LinearGraphQLContext) {
       const session = requireAgentSession(store, parsed.agentSessionId);
       const actor = requireAgentAppActor(context);
       requireAgentSessionOwner(context, session, actor);
+      const requestedId = stringInput(input.id);
+      const existing = requestedId
+        ? ls().agentActivities.findOneBy("linear_id", requestedId)
+        : undefined;
+      if (existing) {
+        if (existing.session_id !== session.linear_id) {
+          throw new Error("agent activity id is already used by another session");
+        }
+        return mutationPayload({
+          success: true,
+          agentActivity: formatAgentActivity(context, existing),
+        });
+      }
       const now = new Date().toISOString();
       const activity = ls().agentActivities.insert({
-        linear_id: stringInput(input.id) ?? linearId(),
+        linear_id: requestedId ?? linearId(),
         session_id: session.linear_id,
         user_id: actor.linear_id,
         source_comment_id: null,
