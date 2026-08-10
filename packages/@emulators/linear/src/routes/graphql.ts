@@ -53,6 +53,7 @@ import {
 const schema = withJSONObjectScalar(
   buildSchema(`
   scalar TeamFilter
+  scalar WorkflowStateFilter
   scalar JSONObject
 
   enum PaginationOrderBy { createdAt updatedAt }
@@ -72,7 +73,15 @@ const schema = withJSONObjectScalar(
       orderBy: PaginationOrderBy
     ): TeamConnection!
     team(id: String!): Team
-    workflowStates(first: Int, after: String, last: Int, before: String): WorkflowStateConnection!
+    workflowStates(
+      first: Int
+      after: String
+      last: Int
+      before: String
+      filter: WorkflowStateFilter
+      includeArchived: Boolean
+      orderBy: PaginationOrderBy
+    ): WorkflowStateConnection!
     workflowState(id: String!): WorkflowState
     issues(first: Int, after: String, last: Int, before: String, filter: IssueFilter, orderBy: String): IssueConnection!
     issue(id: String!): Issue
@@ -241,7 +250,15 @@ const schema = withJSONObjectScalar(
     inviteHash: String
     issueOrderingNoPriorityFirst: Boolean
     issueSortOrderDefaultToBottom: Boolean
-    states(first: Int, after: String, last: Int, before: String): WorkflowStateConnection!
+    states(
+      first: Int
+      after: String
+      last: Int
+      before: String
+      filter: WorkflowStateFilter
+      includeArchived: Boolean
+      orderBy: PaginationOrderBy
+    ): WorkflowStateConnection!
     issues(first: Int, after: String, last: Int, before: String, filter: IssueFilter): IssueConnection!
     labels(first: Int, after: String, last: Int, before: String): IssueLabelConnection!
     projects(first: Int, after: String, last: Int, before: String): ProjectConnection!
@@ -254,9 +271,13 @@ const schema = withJSONObjectScalar(
     name: String!
     type: String!
     position: Int!
+    description: String
+    color: String!
+    archivedAt: String
     createdAt: String!
     updatedAt: String!
     team: Team!
+    inheritedFrom: WorkflowState
     issues(first: Int, after: String, last: Int, before: String): IssueConnection!
   }
 
@@ -267,14 +288,43 @@ const schema = withJSONObjectScalar(
     title: String!
     description: String
     priority: Int!
+    priorityLabel: String!
+    previousIdentifiers: [String!]!
+    labelIds: [String!]!
+    reactionData: JSONObject!
+    reactions: [Reaction!]!
+    customerTicketCount: Int!
+    sharedAccess: IssueSharedAccess!
+    branchName: String!
+    trashed: Boolean
+    integrationSourceType: String
     url: String!
     createdAt: String!
     updatedAt: String!
     archivedAt: String
+    startedTriageAt: String
+    triagedAt: String
+    addedToCycleAt: String
+    addedToProjectAt: String
+    addedToTeamAt: String
+    autoArchivedAt: String
+    autoClosedAt: String
     canceledAt: String
     completedAt: String
     startedAt: String
+    slaStartedAt: String
+    slaBreachesAt: String
+    slaHighRiskAt: String
+    slaMediumRiskAt: String
+    snoozedUntilAt: String
+    slaType: String
     dueDate: String
+    estimate: Float
+    boardOrder: Float!
+    sortOrder: Float!
+    prioritySortOrder: Float!
+    subIssueSortOrder: Float
+    inheritsSharedAccess: Boolean!
     createAsUser: String
     displayIconUrl: String
     team: Team!
@@ -282,10 +332,83 @@ const schema = withJSONObjectScalar(
     assignee: User
     creator: User
     delegate: User
+    snoozedBy: User
+    botActor: ActorBot
+    sourceComment: Comment
+    externalUserCreator: NodeRef
+    asksExternalUserRequester: NodeRef
+    asksRequester: NodeRef
+    lastAppliedTemplate: NodeRef
+    parent: Issue
+    projectMilestone: NodeRef
+    recurringIssueTemplate: NodeRef
+    syncedWith: [ExternalEntityInfo!]
+    favorite: NodeRef
     labels(first: Int, after: String, last: Int, before: String): IssueLabelConnection!
     comments(first: Int, after: String, last: Int, before: String): CommentConnection!
     project: Project
     cycle: Cycle
+  }
+
+  type ActorBot {
+    id: String!
+    name: String!
+    avatarUrl: String
+    subType: String
+    userDisplayName: String
+    type: String!
+  }
+
+  type Reaction {
+    id: String!
+    emoji: String!
+    createdAt: String!
+    updatedAt: String!
+    archivedAt: String
+    comment: Comment
+    externalUser: NodeRef
+    initiativeUpdate: NodeRef
+    issue: Issue
+    projectUpdate: NodeRef
+    user: User
+  }
+
+  type IssueSharedAccess {
+    disallowedIssueFields: [String!]!
+    sharedWithCount: Int!
+    sharedWithUsers: [User!]!
+    viewerHasOnlySharedAccess: Boolean!
+    isShared: Boolean!
+  }
+
+  type ExternalEntityInfo {
+    id: String!
+    service: String!
+    metadata: ExternalEntityInfoMetadata
+  }
+
+  union ExternalEntityInfoMetadata =
+      ExternalEntityInfoGithubMetadata
+    | ExternalEntityInfoJiraMetadata
+    | ExternalEntitySlackMetadata
+
+  type ExternalEntityInfoGithubMetadata {
+    number: Int!
+    owner: String!
+    repo: String!
+  }
+
+  type ExternalEntityInfoJiraMetadata {
+    issueTypeId: String!
+    projectId: String!
+    issueKey: String!
+  }
+
+  type ExternalEntitySlackMetadata {
+    messageUrl: String!
+    channelId: String!
+    channelName: String!
+    isFromSlack: Boolean!
   }
 
   type Comment {
@@ -1538,9 +1661,13 @@ function formatState(context: LinearGraphQLContext, state: LinearWorkflowState) 
     name: state.name,
     type: state.type,
     position: state.position,
+    description: null,
+    color: "#5E6AD2",
+    archivedAt: null,
     createdAt: state.created_at,
     updatedAt: state.updated_at,
     team: () => formatTeam(context, requireTeam(context.store, state.team_id)),
+    inheritedFrom: null,
     issues: (args: ConnectionArgs) =>
       connectIssues(
         context,
@@ -1559,14 +1686,49 @@ function formatIssue(context: LinearGraphQLContext, issue: LinearIssue) {
     title: issue.title,
     description: issue.description,
     priority: issue.priority,
+    priorityLabel: ["No priority", "Urgent", "High", "Medium", "Low"][issue.priority] ?? "No priority",
+    previousIdentifiers: [],
+    labelIds: issue.label_ids,
+    reactionData: {},
+    reactions: [],
+    customerTicketCount: 0,
+    sharedAccess: {
+      disallowedIssueFields: [],
+      sharedWithCount: 0,
+      sharedWithUsers: [],
+      viewerHasOnlySharedAccess: false,
+      isShared: false,
+    },
+    branchName: issue.identifier.toLowerCase(),
+    trashed: false,
+    integrationSourceType: null,
     url: issue.url,
     createdAt: issue.created_at,
     updatedAt: issue.updated_at,
     archivedAt: issue.archived_at,
+    startedTriageAt: null,
+    triagedAt: null,
+    addedToCycleAt: null,
+    addedToProjectAt: null,
+    addedToTeamAt: issue.created_at,
+    autoArchivedAt: null,
+    autoClosedAt: null,
     canceledAt: issue.canceled_at,
     completedAt: issue.completed_at,
     startedAt: issue.started_at,
+    slaStartedAt: null,
+    slaBreachesAt: null,
+    slaHighRiskAt: null,
+    slaMediumRiskAt: null,
+    snoozedUntilAt: null,
+    slaType: null,
     dueDate: issue.due_date,
+    estimate: null,
+    boardOrder: issue.number,
+    sortOrder: issue.number,
+    prioritySortOrder: issue.priority,
+    subIssueSortOrder: null,
+    inheritsSharedAccess: false,
     createAsUser: issue.create_as_user,
     displayIconUrl: issue.display_icon_url,
     team: () => formatTeam(context, requireTeam(context.store, issue.team_id)),
@@ -1574,6 +1736,18 @@ function formatIssue(context: LinearGraphQLContext, issue: LinearIssue) {
     assignee: () => (issue.assignee_id ? formatUser(context, requireUser(context.store, issue.assignee_id)) : null),
     creator: () => (issue.creator_id ? formatUser(context, requireUser(context.store, issue.creator_id)) : null),
     delegate: () => (issue.delegate_id ? formatUser(context, requireUser(context.store, issue.delegate_id)) : null),
+    snoozedBy: null,
+    botActor: null,
+    sourceComment: null,
+    externalUserCreator: null,
+    asksExternalUserRequester: null,
+    asksRequester: null,
+    lastAppliedTemplate: null,
+    parent: null,
+    projectMilestone: null,
+    recurringIssueTemplate: null,
+    syncedWith: [],
+    favorite: null,
     labels: (args: ConnectionArgs) =>
       connectLabels(
         context,
@@ -2135,6 +2309,7 @@ async function createAgentSessionForIssue(
 ): Promise<LinearAgentSession> {
   const ls = getLinearStore(context.store);
   const oauthClientId = oauthClientIdForAgent(context, agentUserId);
+  const responsibleHuman = actor && !actor.app ? actor : null;
   const existing = ls.agentSessions
     .findBy("issue_id", issue.linear_id)
     .find(
@@ -2146,7 +2321,7 @@ async function createAgentSessionForIssue(
     issue_id: issue.linear_id,
     comment_id: null,
     agent_user_id: agentUserId,
-    creator_id: actor?.linear_id ?? null,
+    creator_id: responsibleHuman?.linear_id ?? null,
     oauth_client_id: oauthClientId,
     status: "pending",
     plan,
@@ -2174,12 +2349,13 @@ async function createAgentSessionForComment(
 ): Promise<LinearAgentSession> {
   const issue = requireIssue(context.store, comment.issue_id);
   const oauthClientId = oauthClientIdForAgent(context, agentUserId);
+  const responsibleHuman = actor && !actor.app ? actor : null;
   const session = getLinearStore(context.store).agentSessions.insert({
     linear_id: linearId(),
     issue_id: issue.linear_id,
     comment_id: comment.linear_id,
     agent_user_id: agentUserId,
-    creator_id: actor?.linear_id ?? null,
+    creator_id: responsibleHuman?.linear_id ?? null,
     oauth_client_id: oauthClientId,
     status: "pending",
     plan,
