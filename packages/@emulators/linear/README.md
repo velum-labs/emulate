@@ -24,7 +24,7 @@ npx emulate --service linear
 - Agent activity connections support archive visibility, filters, ordering, and Relay pagination. Created-session webhooks include escaped prompt context for modeled issue metadata and directive comments.
 - OAuth authorize, token, refresh, revoke, PKCE, client credentials, and app actor tokens.
 - Personal API key and OAuth bearer token auth.
-- Linear-shaped webhook delivery with `Linear-Delivery`, `Linear-Event`, and `Linear-Signature` headers.
+- Linear-shaped webhook delivery with the official `Linear-Signature` and `Linear-Timestamp` headers.
 - Local inspector at `/`.
 
 OAuth app `actor` config is authoritative. Apps configured with `actor: user` use authorization code flows. Apps configured with `actor: app` use the app install flow and can request client credentials tokens.
