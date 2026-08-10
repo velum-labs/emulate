@@ -28,6 +28,13 @@ export function getActorUser(gh: GitHubStore, authUser: AuthUser): GitHubUser | 
 export function canAccessRepo(gh: GitHubStore, authUser: AuthUser | undefined, repo: GitHubRepo): boolean {
   if (!repo.private) return true;
   if (!authUser) return false;
+  const installation = authUser.installation;
+  if (installation) {
+    if (installation.repositorySelection === "selected") {
+      return installation.repositoryIds.includes(repo.id);
+    }
+    return installation.accountId === repo.owner_id && installation.accountType === repo.owner_type;
+  }
   const user = getActorUser(gh, authUser);
   if (!user) return false;
   if (repo.owner_type === "User" && repo.owner_id === user.id) return true;

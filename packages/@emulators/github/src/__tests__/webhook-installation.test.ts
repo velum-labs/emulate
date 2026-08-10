@@ -1,4 +1,4 @@
-import { createHmac } from "crypto";
+import { createHmac, generateKeyPairSync, sign } from "crypto";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "@emulators/core";
 import { Store, WebhookDispatcher } from "@emulators/core";
@@ -12,27 +12,37 @@ function createTestApp(seedConfig?: Parameters<typeof seedFromConfig>[2]) {
   const webhooks = new WebhookDispatcher();
   const tokenMap: TokenMap = new Map();
   tokenMap.set("test-token", { login: "octocat", id: 1, scopes: ["repo", "user", "admin:org", "admin:repo_hook"] });
+  const config: Parameters<typeof seedFromConfig>[2] = seedConfig ?? {
+    users: [{ login: "octocat" }],
+    repos: [{ owner: "octocat", name: "hello-world" }],
+  };
 
   const app = new Hono();
   app.onError(createApiErrorHandler());
   app.use("*", createErrorHandler());
-  app.use("*", authMiddleware(tokenMap));
+  app.use("*", authMiddleware(tokenMap, (appId) => {
+    const configured = config.apps?.find((candidate) => candidate.app_id === appId);
+    return configured
+      ? { privateKey: configured.private_key, slug: configured.slug, name: configured.name }
+      : null;
+  }));
   githubPlugin.register(app as any, store, webhooks, base, tokenMap);
   githubPlugin.seed?.(store, base);
-  seedFromConfig(
-    store,
-    base,
-    seedConfig ?? {
-      users: [{ login: "octocat" }],
-      repos: [{ owner: "octocat", name: "hello-world" }],
-    },
-  );
+  seedFromConfig(store, base, config);
 
   return { app, store, webhooks, tokenMap };
 }
 
 function authHeaders(): Record<string, string> {
   return { Authorization: "Bearer test-token" };
+}
+
+function createAppJwt(appId: number, privateKey: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ iat: now - 60, exp: now + 600, iss: String(appId) })).toString("base64url");
+  const input = `${header}.${payload}`;
+  return `${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
 }
 
 describe("webhook installation enrichment", () => {
@@ -216,7 +226,7 @@ describe("webhook installation enrichment", () => {
   });
 
   it("respects selected repository_selection", async () => {
-    const { app, store, webhooks } = createTestApp({
+    const { app, webhooks } = createTestApp({
       users: [{ login: "octocat" }],
       repos: [
         { owner: "octocat", name: "included-repo" },
@@ -287,6 +297,108 @@ describe("webhook installation enrichment", () => {
     expect(excludedCall).toBeDefined();
     const excludedBody = JSON.parse((excludedCall![1] as RequestInit).body as string);
     expect(excludedBody.installation).toBeUndefined();
+  });
+
+  it("attributes installation-token comments to the GitHub App bot", async () => {
+    const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const { app, webhooks } = createTestApp({
+      users: [{ login: "octocat" }],
+      repos: [
+        { owner: "octocat", name: "included-repo", private: true },
+        { owner: "octocat", name: "excluded-repo", private: true },
+      ],
+      apps: [
+        {
+          app_id: 450,
+          slug: "test-app",
+          name: "Test App",
+          private_key: privateKey,
+          permissions: { issues: "write" },
+          events: ["issue_comment"],
+          installations: [
+            {
+              installation_id: 89,
+              account: "octocat",
+              repository_selection: "selected",
+              repositories: ["included-repo"],
+            },
+          ],
+        },
+      ],
+    });
+
+    webhooks.register({
+      url: "https://hooks.example/comments",
+      events: ["issue_comment"],
+      active: true,
+      owner: "octocat",
+      repo: "included-repo",
+    });
+
+    const issueResponse = await app.request(`${base}/repos/octocat/included-repo/issues`, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Installation token attribution" }),
+    });
+    expect(issueResponse.status).toBe(201);
+    const issue = (await issueResponse.json()) as { number: number };
+    mockFetch.mockClear();
+
+    const appJwt = createAppJwt(450, privateKey);
+    const tokenResponse = await app.request(`${base}/app/installations/89/access_tokens`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${appJwt}`, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(tokenResponse.status).toBe(201);
+    const { token } = (await tokenResponse.json()) as { token: string };
+
+    const commentResponse = await app.request(
+      `${base}/repos/octocat/included-repo/issues/${issue.number}/comments`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ body: "Factory is working on this." }),
+      },
+    );
+    expect(commentResponse.status).toBe(201);
+    const comment = (await commentResponse.json()) as {
+      user: { login: string; type: string };
+      performed_via_github_app: { id: number; slug: string; name: string };
+    };
+    expect(comment.user).toMatchObject({ login: "test-app[bot]", type: "Bot" });
+    expect(comment.performed_via_github_app).toMatchObject({ id: 450, slug: "test-app", name: "Test App" });
+
+    const listResponse = await app.request(
+      `${base}/repos/octocat/included-repo/issues/${issue.number}/comments`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(listResponse.status).toBe(200);
+    const comments = (await listResponse.json()) as Array<{
+      user: { login: string; type: string };
+      performed_via_github_app: { id: number; slug: string };
+    }>;
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({
+      user: { login: "test-app[bot]", type: "Bot" },
+      performed_via_github_app: { id: 450, slug: "test-app" },
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const webhook = JSON.parse((mockFetch.mock.calls[0]![1] as RequestInit).body as string) as {
+      sender: { login: string; type: string };
+      comment: { performed_via_github_app: { id: number; slug: string } };
+    };
+    expect(webhook.sender).toMatchObject({ login: "test-app[bot]", type: "Bot" });
+    expect(webhook.comment.performed_via_github_app).toMatchObject({ id: 450, slug: "test-app" });
+
+    const excludedResponse = await app.request(`${base}/repos/octocat/excluded-repo/issues`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Must remain inaccessible" }),
+    });
+    expect(excludedResponse.status).toBe(403);
   });
 });
 

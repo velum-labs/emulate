@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto";
 import type { RouteContext, AuthApp } from "@emulators/core";
 import { getGitHubStore } from "../store.js";
-import { generateNodeId } from "../helpers.js";
+import { ensureAppBotUser, generateNodeId } from "../helpers.js";
 
 export function appsRoutes({ app, store, baseUrl, tokenMap }: RouteContext): void {
   const gh = getGitHubStore(store);
@@ -134,12 +134,26 @@ export function appsRoutes({ app, store, baseUrl, tokenMap }: RouteContext): voi
 
     const token = "ghs_" + randomBytes(20).toString("base64url");
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const ghApp = gh.apps.all().find((app) => app.app_id === inst.app_id);
+    if (!ghApp) {
+      return c.json({ message: "Not Found", documentation_url: "https://docs.github.com/rest" }, 404);
+    }
+    const bot = ensureAppBotUser(gh, ghApp, baseUrl);
 
     if (tokenMap) {
       tokenMap.set(token, {
-        login: inst.account_login,
-        id: inst.account_id,
+        login: bot.login,
+        id: bot.id,
         scopes: Object.entries(requestedPermissions).map(([k, v]) => `${k}:${v}`),
+        installation: {
+          installationId: inst.installation_id,
+          appId: inst.app_id,
+          accountId: inst.account_id,
+          accountType: inst.account_type,
+          permissions: requestedPermissions,
+          repositoryIds: requestedRepoIds,
+          repositorySelection: inst.repository_selection,
+        },
       });
     }
 

@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import type {
+  GitHubApp,
   GitHubUser,
   GitHubOrg,
   GitHubRepo,
@@ -99,6 +100,55 @@ export function formatUserFull(user: GitHubUser, baseUrl: string) {
     following: user.following,
     created_at: user.created_at,
     updated_at: user.updated_at,
+  };
+}
+
+export function ensureAppBotUser(store: GitHubStore, app: GitHubApp, baseUrl: string): GitHubUser {
+  const login = `${app.slug}[bot]`;
+  const existing = store.users.findOneBy("login", login);
+  if (existing) return existing;
+  const bot = store.users.insert({
+    login,
+    node_id: "",
+    avatar_url: `${baseUrl}/avatars/u/${login}`,
+    gravatar_id: "",
+    type: "Bot",
+    site_admin: false,
+    name: app.name,
+    company: null,
+    blog: "",
+    location: null,
+    email: null,
+    hireable: null,
+    bio: app.description,
+    twitter_username: null,
+    public_repos: 0,
+    public_gists: 0,
+    followers: 0,
+    following: 0,
+  });
+  return store.users.update(bot.id, { node_id: generateNodeId("Bot", bot.id) })!;
+}
+
+function formatPerformedViaGithubApp(user: GitHubUser | undefined, store: GitHubStore, baseUrl: string) {
+  if (user?.type !== "Bot" || !user.login.endsWith("[bot]")) return null;
+  const slug = user.login.slice(0, -"[bot]".length);
+  const app = store.apps.findOneBy("slug", slug);
+  if (!app) return null;
+  return {
+    id: app.app_id,
+    slug: app.slug,
+    node_id: generateNodeId("App", app.app_id),
+    owner: null,
+    name: app.name,
+    description: app.description,
+    external_url: `${baseUrl}/apps/${app.slug}`,
+    html_url: `${baseUrl}/apps/${app.slug}`,
+    created_at: app.created_at,
+    updated_at: app.updated_at,
+    permissions: app.permissions,
+    events: app.events,
+    installations_count: store.appInstallations.findBy("app_id", app.app_id).length,
   };
 }
 
@@ -524,7 +574,7 @@ export function formatComment(comment: GitHubComment, store: GitHubStore, baseUr
       author_association: computeAuthorAssociation(store, comment.user_id, comment.repo_id),
       body: comment.body,
       reactions: defaultReactions(`${repoUrl}/issues/comments/${comment.id}`),
-      performed_via_github_app: null,
+      performed_via_github_app: formatPerformedViaGithubApp(user, store, baseUrl),
     };
   }
 
