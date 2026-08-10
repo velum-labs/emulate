@@ -62,6 +62,51 @@ describe("GitHub repos routes", () => {
     expect(body.name).toBe("hello-world");
   });
 
+  it("returns the official Git Database commit response shape", async () => {
+    const refResponse = await app.request(
+      `${base}/repos/octocat/hello-world/git/ref/heads/main`,
+      { method: "GET", headers: authHeaders() },
+    );
+    expect(refResponse.status).toBe(200);
+    const reference = await refResponse.json() as { object: { sha: string } };
+
+    const response = await app.request(
+      `${base}/repos/octocat/hello-world/git/commits/${reference.object.sha}`,
+      { method: "GET", headers: authHeaders() },
+    );
+    expect(response.status).toBe(200);
+    const commit = await response.json() as Record<string, unknown>;
+    expect(commit).toMatchObject({
+      sha: reference.object.sha,
+      author: {
+        name: "octocat",
+        email: "octocat@localhost",
+        date: expect.any(String),
+      },
+      committer: {
+        name: "octocat",
+        email: "octocat@localhost",
+        date: expect.any(String),
+      },
+      message: "Initial commit",
+      tree: {
+        sha: expect.any(String),
+        url: expect.stringContaining("/git/trees/"),
+      },
+      parents: [],
+      verification: {
+        verified: false,
+        reason: "unsigned",
+        signature: null,
+        payload: null,
+        verified_at: null,
+      },
+    });
+    expect(commit).not.toHaveProperty("commit");
+    expect(commit).not.toHaveProperty("files");
+    expect(commit).not.toHaveProperty("stats");
+  });
+
   it("creates a repo", async () => {
     const res = await app.request(`${base}/user/repos`, {
       method: "POST",

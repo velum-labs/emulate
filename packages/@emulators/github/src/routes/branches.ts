@@ -164,39 +164,40 @@ function expandTreeEntries(
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-function formatCommitJson(gh: GitHubStore, repo: GitHubRepo, c: GitHubCommit, baseUrl: string) {
+function formatCommitJson(repo: GitHubRepo, c: GitHubCommit, baseUrl: string) {
   const repoUrl = `${baseUrl}/repos/${repo.full_name}`;
   const htmlUrl = `${baseUrl}/${repo.full_name}/commit/${c.sha}`;
-  const authorUser = c.user_id ? gh.users.get(c.user_id) : null;
   return {
     sha: c.sha,
     node_id: c.node_id,
     url: `${repoUrl}/git/commits/${c.sha}`,
     html_url: htmlUrl,
-    author: authorUser ? formatUser(authorUser, baseUrl) : null,
-    committer: authorUser ? formatUser(authorUser, baseUrl) : null,
+    author: {
+      name: c.author_name,
+      email: c.author_email,
+      date: c.author_date,
+    },
+    committer: {
+      name: c.committer_name,
+      email: c.committer_email,
+      date: c.committer_date,
+    },
+    message: c.message,
+    tree: {
+      sha: c.tree_sha,
+      url: `${repoUrl}/git/trees/${c.tree_sha}`,
+    },
     parents: c.parent_shas.map((sha) => ({
       sha,
       url: `${repoUrl}/git/commits/${sha}`,
+      html_url: `${baseUrl}/${repo.full_name}/commit/${sha}`,
     })),
-    stats: { total: 0, additions: 0, deletions: 0 },
-    files: [],
-    commit: {
-      author: {
-        name: c.author_name,
-        email: c.author_email,
-        date: c.author_date,
-      },
-      committer: {
-        name: c.committer_name,
-        email: c.committer_email,
-        date: c.committer_date,
-      },
-      message: c.message,
-      tree: { sha: c.tree_sha, url: `${repoUrl}/git/trees/${c.tree_sha}` },
-      url: `${repoUrl}/git/commits/${c.sha}`,
-      comment_count: 0,
-      verification: { verified: false, reason: "unsigned", signature: null, payload: null, verified_at: null },
+    verification: {
+      verified: false,
+      reason: "unsigned",
+      signature: null,
+      payload: null,
+      verified_at: null,
     },
   };
 }
@@ -758,7 +759,7 @@ export function branchesAndGitRoutes({ app, store, webhooks, baseUrl }: RouteCon
     assertRepoRead(gh, c.get("authUser"), repo);
     const commit = findCommitBySha(gh, repo.id, commitSha);
     if (!commit) throw notFoundResponse();
-    return c.json(formatCommitJson(gh, repo, commit, baseUrl));
+    return c.json(formatCommitJson(repo, commit, baseUrl));
   });
 
   app.post("/repos/:owner/:repo/git/commits", async (c) => {
@@ -824,7 +825,7 @@ export function branchesAndGitRoutes({ app, store, webhooks, baseUrl }: RouteCon
     } as Omit<GitHubCommit, "id" | "created_at" | "updated_at">);
     gh.commits.update(commit.id, { node_id: generateNodeId("Commit", commit.id) });
     const saved = gh.commits.get(commit.id)!;
-    return c.json(formatCommitJson(gh, repo, saved, baseUrl), 201);
+    return c.json(formatCommitJson(repo, saved, baseUrl), 201);
   });
 
   // --- Git trees ---
