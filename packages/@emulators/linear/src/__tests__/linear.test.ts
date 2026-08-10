@@ -326,7 +326,8 @@ describe("Linear emulator", () => {
     expect(createdEvent!.body.promptContext).toContain("<title>Ship &lt;safe&gt; &amp; sound</title>");
     expect(createdEvent!.body.promptContext).toContain("<label>Bug</label>");
     expect(createdEvent!.body.promptContext).toContain('<project name="Local Project"></project>');
-    expect(createdEvent!.headers["linear-event"]).toBe("AgentSessionEvent");
+    expect(createdEvent!.headers["linear-event"]).toBeUndefined();
+    expect(createdEvent!.headers["linear-delivery"]).toBeUndefined();
     expect(createdEvent!.headers["linear-timestamp"]).toBe(String(createdEvent!.body.webhookTimestamp));
 
     const thought = await agentGql(
@@ -1353,6 +1354,9 @@ describe("Linear emulator", () => {
     expect(deliveries[0].event).toBe("Issue");
     expect(deliveries[0].action).toBe("create");
     expect(deliveries[0].headers["Linear-Signature"]).toBeDefined();
+    expect(deliveries[0].headers["Linear-Timestamp"]).toBeDefined();
+    expect(deliveries[0].headers["Linear-Delivery"]).toBeUndefined();
+    expect(deliveries[0].headers["Linear-Event"]).toBeUndefined();
   });
 
   it("stores webhook deliveries for issue label mutations", async () => {

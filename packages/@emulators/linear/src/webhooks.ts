@@ -143,8 +143,6 @@ export async function dispatchLinearWebhook(store: Store, event: LinearWebhookEv
     const headers: Record<string, string> = {
       "Accept-Charset": "utf-8",
       "Content-Type": "application/json; charset=utf-8",
-      "Linear-Delivery": linearId(),
-      "Linear-Event": event.type,
       "Linear-Timestamp": String(payload.webhookTimestamp),
       "User-Agent": "Linear-Webhook",
     };
